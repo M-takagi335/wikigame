@@ -1,6 +1,9 @@
 import { characters, normalize } from "./game.js";
 import { fakeFeedback, fakeReview, prompt } from "./fake-view.js";
 import { prepareFakeBatch, prepareFill } from "./questions.js";
+import { displayPercent } from "./speed-clue.js";
+import { prepareSpeedQuestion } from "./speed-questions.js";
+import { pointsGraph, speedQuestion, speedRecord, speedReview, speedTotals, storeSpeedEntries } from "./speed-view.js";
 import { stores } from "./storage.js";
 import { actions, button, element, external, heading, license, overview, paragraph, statusLabel } from "./view.js";
 import { articleLink, extracts, lookup } from "./wikipedia.js";
@@ -23,6 +26,10 @@ const games = {
       real: ["本物を探せ", "4つのタイトルから、Wikipediaにある本物の記事名を1つ選びます。"],
       fake: ["偽物を探せ", "4つのタイトルから、一文字を書き換えた偽物の記事名を1つ選びます。"]
     }
+  },
+  speed: {
+    title: "早押しクイズ",
+    description: "一文字ずつ現れる記事の説明を読み、分かったらストップして4択で答えます。"
   }
 };
 const dateFormat = new Intl.DateTimeFormat("ja", { dateStyle: "medium", timeStyle: "short" });
@@ -33,8 +40,8 @@ let game = "fill";
 
 const section = (...children) => element("section", { class: "content" }, ...children);
 const score = (current = round) => current.entries.filter(entry => entry.correct).length;
-const routeFor = (name, selected = game) => selected === "fill" ? name : name === "top" ? "fake" : `fake-${name}`;
-const topButton = () => button(game === "fill" ? "トップへ戻る" : "本物と偽物のトップへ戻る",
+const routeFor = (name, selected = game) => selected === "fill" ? name : name === "top" ? selected : `${selected}-${name}`;
+const topButton = () => button(game === "fill" ? "トップへ戻る" : `${games[game].title}のトップへ戻る`,
   () => setRoute(routeFor("top")));
 const seriesLink = () => element("a", { href: "#series" }, "シリーズトップへ戻る");
 const modeName = mode => games[game].modes[mode][0];
@@ -71,10 +78,6 @@ function renderSeries() {
       paragraph(`GAME 0${index + 1}`, "game-number"), element("h2", {}, title), paragraph(description),
       element("a", { class: "game-link", href: `#${routeFor("top", id)}` }, title + "を遊ぶ")
     ));
-  cards.push(element("section", { class: "panel mode" },
-    paragraph("GAME 03", "game-number"), element("h2", {}, "早押しクイズ"),
-    paragraph("Wikipediaの記事概要から記事タイトルを当てるクイズ。"), paragraph("準備中", "muted")
-  ));
   render("series", element("div", {},
     element("section", { class: "hero" }, heading("知偶録"), paragraph("遊ぶたび、知らない知識に出会う。")),
     element("div", { class: "mode-grid series-grid" }, ...cards)
@@ -83,6 +86,17 @@ function renderSeries() {
 
 function renderTop() {
   const { title, description, modes } = games[game];
+  if (game === "speed") {
+    render("top", section(
+      element("section", { class: "hero" }, heading(title), paragraph(description)),
+      element("div", { class: "panel help-section" },
+        paragraph("1プレイ10問。早く止めて正解するほど高得点になります。"),
+        speedRecord(stores.speed.statistics("speed")),
+        actions(button("ゲームを始める", () => start("speed"), true), seriesLink())
+      )
+    ));
+    return;
+  }
   const cards = Object.entries(modes).map(([mode, [name, instructions]], index) => element("section", { class: "panel mode" },
     element("h2", {}, name + "モード"), paragraph(instructions),
     record(mode), button(name + "で始める", () => start(mode), index === 0)
@@ -116,8 +130,8 @@ function navigate() {
     renderSeries();
     return;
   }
-  game = path === "fake" || path.startsWith("fake-") ? "fake" : "fill";
-  const name = path === "fake" ? "top" : game === "fake" ? path.slice(5) : path;
+  game = Object.keys(games).find(id => id !== "fill" && (path === id || path.startsWith(id + "-"))) ?? "fill";
+  const name = game === "fill" ? path : path === game ? "top" : path.slice(game.length + 1);
   if (name === "history") renderHistory();
   else if (name === "help") renderHelp();
   else {
@@ -145,10 +159,10 @@ function start(mode) {
     pending: false, finished: false, pool: new Map(), sources: new Set()
   };
   replaceRoute(routeFor("play"));
-  if (game === "fake") {
+  if (game !== "fill") {
     round.buffer = [];
     round.previews = new WeakMap();
-    showFakeNext(round);
+    showNextQuestion(round);
   } else void prepareRound(round);
 }
 
@@ -274,32 +288,41 @@ function reveal(current, entry, response) {
   outcome.focus();
 }
 
-async function prefetchFake(current) {
+async function prefetchQuestions(current) {
   if (current.preparing || current.questions.length === 10) return;
   current.preparing = true;
   try {
     const size = current.questions.length ? 4 : 2;
-    const batch = await prepareFakeBatch(current, Math.min(size, 10 - current.questions.length));
+    const batch = current.game === "speed" ? [await prepareSpeedQuestion(current)] :
+      await prepareFakeBatch(current, Math.min(size, 10 - current.questions.length));
     if (round !== current) return;
-    const articles = batch.flatMap(question => question.options.map(option => option.article));
-    const summaries = extracts(articles, current.controller.signal).catch(() => null);
-    for (const question of batch) current.previews.set(question, summaries);
+    if (current.game === "fake") {
+      const articles = batch.flatMap(question => question.options.map(option => option.article));
+      const summaries = extracts(articles, current.controller.signal).catch(() => null);
+      for (const question of batch) current.previews.set(question, summaries);
+    }
     current.questions.push(...batch);
   } catch {
     current.loadFailed = true;
   } finally {
     current.preparing = false;
-    if (round === current && current.waiting) showFakeNext(current);
+    if (round === current && current.waiting) showNextQuestion(current);
   }
 }
 
-function showFakeNext(current) {
+function showNextQuestion(current) {
   const index = current.entries.length;
   const question = current.questions[index];
   if (question) {
     current.waiting = false;
-    renderFakeQuestion(current, question, index);
-    if (!current.loadFailed && current.questions.length - index <= 1) void prefetchFake(current);
+    if (current.game === "speed") {
+      speedQuestion(current, question, topButton(), content => render("play", content), () => {
+        if (round !== current) return;
+        if (index === 9) finishSpeed(current);
+        else showNextQuestion(current);
+      });
+    } else renderFakeQuestion(current, question, index);
+    if (!current.loadFailed && current.questions.length - index <= 1) void prefetchQuestions(current);
     return;
   }
   current.waiting = true;
@@ -307,13 +330,13 @@ function showFakeNext(current) {
     `第${index + 1}問の準備中…`;
   const progress = paragraph(message, current.loadFailed ? "error" : "");
   progress.setAttribute("role", "status");
-  render("play", section(heading(modeName(current.mode) + "モード"), progress,
+  render("play", section(heading(current.game === "speed" ? games.speed.title : modeName(current.mode) + "モード"), progress,
     actions(current.loadFailed ? button("再試行", () => {
       current.loadFailed = false;
-      showFakeNext(current);
+      showNextQuestion(current);
     }, true) : "", topButton())
   ));
-  if (!current.loadFailed) void prefetchFake(current);
+  if (!current.loadFailed) void prefetchQuestions(current);
 }
 
 function renderFakeQuestion(current, question, index) {
@@ -336,7 +359,7 @@ function renderFakeQuestion(current, question, index) {
       actions(button(index === 9 ? "結果を見る" : "次の問題へ", () => {
         if (round !== current || !response.isConnected) return;
         if (index === 9) finish(current);
-        else showFakeNext(current);
+        else showNextQuestion(current);
       }, true)));
     outcome.focus();
   }
@@ -395,21 +418,51 @@ function finish(current) {
     ...(game === "fake" ? fakeReview(entries) : review(entries)))));
 }
 
+function finishSpeed(current) {
+  if (current.finished) return;
+  current.finished = true;
+  const entries = storeSpeedEntries(current.entries);
+  const { score: total, correct, average } = speedTotals(entries);
+  const stats = stores.speed.statistics("speed");
+  const play = {
+    id: crypto.randomUUID(), date: new Date().toISOString(), game: "speed", mode: "speed",
+    score: total, correct, rate: correct * 10, average, best: Math.max(stats.best, total),
+    bestCorrect: Math.max(stats.bestCorrect, correct), count: stats.count + 1, entries
+  };
+  const stored = stores.speed.save(play);
+  replaceRoute(routeFor("result"));
+  render("result", section(heading("プレイ結果"), element("div", { class: "panel" },
+    paragraph(games.speed.title, "muted"),
+    paragraph(`${play.score} / 1,000点`, "score speed-score"),
+    paragraph(`正解 ${correct} / 10問　正答率 ${play.rate}%`),
+    paragraph(`正解時の平均表示割合 ${average === null ? "—" : displayPercent(average)}`),
+    speedRecord(play),
+    stored ? "" : paragraph("ブラウザに履歴を保存できませんでした。このページを閉じると今回の記録は消えます。", "error"),
+    actions(button("もう一度プレイする", () => start("speed"), true), topButton(), seriesLink())
+  ), element("section", { class: "help-section" }, element("h2", {}, "問題ごとの獲得得点"), pointsGraph(entries)),
+  element("section", { class: "help-section" }, element("h2", {}, "10問の振り返り"), ...speedReview(entries))));
+}
+
 function renderHistory() {
   const store = stores[game];
   const plays = store.history();
   const notice = paragraph("", "error");
   notice.setAttribute("role", "status");
-  const groups = Object.keys(games[game].modes).map(mode => {
+  const isSpeed = game === "speed";
+  const groups = (isSpeed ? ["speed"] : Object.keys(games[game].modes)).map(mode => {
     const rows = plays.filter(play => play.mode === mode).map(play => element("details", {},
-      element("summary", {}, `${dateFormat.format(new Date(play.date))}　${play.score} / 10（${play.score * 10}%）`),
-      ...(game === "fake" ? fakeReview(play.entries) : review(play.entries))
+      element("summary", {}, `${dateFormat.format(new Date(play.date))}　`,
+        isSpeed ? `${play.score}点　正解 ${score(play)} / 10問` : `${play.score} / 10（${play.score * 10}%）`),
+      ...(isSpeed ? speedReview(play.entries) : game === "fake" ? fakeReview(play.entries) : review(play.entries))
     ));
-    return element("section", { class: "panel help-section" }, element("h2", {}, modeName(mode) + "モード"),
-      record(mode, store.statistics(mode, plays)), ...(rows.length ? rows : [paragraph("プレイ履歴はありません。", "muted")]));
+    const stats = store.statistics(mode, plays);
+    return element("section", { class: "panel help-section" },
+      element("h2", {}, isSpeed ? "早押しクイズの記録" : modeName(mode) + "モード"),
+      isSpeed ? speedRecord(stats) : record(mode, stats),
+      ...(rows.length ? rows : [paragraph("プレイ履歴はありません。", "muted")]));
   });
   const remove = button("履歴と記録を削除", () => {
-    if (!window.confirm(`「${games[game].title}」の両モードのプレイ履歴と記録を削除しますか？`)) return;
+    if (!window.confirm(`「${games[game].title}」の${isSpeed ? "" : "両モードの"}プレイ履歴と記録を削除しますか？`)) return;
     if (store.clearHistory()) renderHistory();
     else notice.textContent = "履歴を削除できませんでした。";
   });
@@ -419,7 +472,14 @@ function renderHistory() {
 
 function renderHelp() {
   const topic = (title, ...body) => element("section", { class: "help-section" }, element("h2", {}, title), ...body);
-  const rules = game === "fake" ? [
+  const rules = game === "speed" ? [
+    topic("1プレイ10問",
+      paragraph("日本語版Wikipediaの記事の冒頭を、一文字100ミリ秒で表示します。答えが分かったら「ストップ」を押して4択から選びます。最後まで表示されたときも回答できます。停止後の文章は固定され、回答の制限時間はありません。")),
+    topic("早く止めると高得点",
+      paragraph("正解時は「100 − 表示割合（%）× 0.9」を四捨五入した点数を獲得します。全文を表示すると正解で10点、10問で最大1,000点です。不正解・スキップは0点です。スキップは表示中でも停止後でも選べます。")),
+    topic("伏せ字と選択肢",
+      paragraph("ランダムに取得した記事の説明から、タイトルやリダイレクト名、冒頭で検出できた読みや外国語名などを「○○」に置き換えます。選択肢は同じカテゴリの記事を優先し、内部リンクやランダム記事で補います。回答後は伏せ字にする前の冒頭を読めます。"))
+  ] : game === "fake" ? [
     topic("1プレイ10問", paragraph("4つの記事タイトルから指定された方を選びます。制限時間はありません。各問の回答は1回で、スキップは不正解になります。回答後に4記事の解説を読めます。")),
     topic("本物を探せ・偽物を探せ",
       paragraph("本物を探せでは、本物1つと偽物3つから本物を選びます。偽物を探せでは、本物3つと偽物1つから偽物を選びます。")),

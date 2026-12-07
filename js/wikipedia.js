@@ -27,6 +27,7 @@ async function request(parameters, signal) {
   }
   if (!response.ok) throw new Error(`Wikipedia HTTP ${response.status}`);
   const result = await response.json();
+  if (!result.error && !result.query && parameters.generator && result.batchcomplete === true) return {};
   if (result.error || !result.query) throw new Error("Wikipediaから有効な応答を取得できませんでした。");
   return result.query;
 }
@@ -104,6 +105,41 @@ export async function randomArticles(count, signal) {
   if (!Array.isArray(result.random)) throw new Error("Unexpected Wikipedia random response");
   return result.random.filter(page => page.ns === 0 && Number.isSafeInteger(page.id) && page.id > 0 &&
     typeof page.title === "string" && page.title).map(({ id, title }) => ({ id, title }));
+}
+
+export async function quizMaterial(id, signal) {
+  const result = await query({
+    pageids: String(id), redirects: "1",
+    prop: "extracts|categories|links|redirects|langlinks",
+    exintro: "1", explaintext: "1", exchars: "400",
+    clshow: "!hidden", cllimit: "16", plnamespace: "0", pllimit: "40",
+    rdnamespace: "0", rdlimit: "50", lllang: "en"
+  }, signal);
+  if (!Array.isArray(result.pages)) throw new Error("Unexpected Wikipedia article response");
+  const page = result.pages[0];
+  if (page?.ns !== 0 || page.missing || page.invalid ||
+      !Number.isSafeInteger(page.pageid) || page.pageid <= 0 || typeof page.title !== "string" ||
+      typeof page.extract !== "string" || !page.extract.trim()) return null;
+  return {
+    id: page.pageid, title: page.title, extract: page.extract,
+    aliases: [
+      ...(page.redirects?.map(entry => entry.title) ?? []),
+      ...(result.redirects?.map(entry => entry.from) ?? []),
+      ...(page.langlinks?.map(entry => entry.title ?? entry["*"]) ?? [])
+    ],
+    categories: page.categories?.map(entry => entry.title) ?? [],
+    links: page.links?.map(entry => entry.title) ?? []
+  };
+}
+
+export async function categoryArticles(title, signal) {
+  const result = await query({
+    generator: "categorymembers", gcmtitle: title, gcmnamespace: "0", gcmtype: "page",
+    gcmlimit: "16", redirects: "1", prop: "info"
+  }, signal);
+  return (result.pages ?? []).filter(page => page.ns === 0 && !page.missing && !page.invalid &&
+    !page.redirect && Number.isSafeInteger(page.pageid) && page.pageid > 0 &&
+    typeof page.title === "string").map(({ pageid: id, title }) => ({ id, title }));
 }
 
 export async function extracts(articles, signal) {
