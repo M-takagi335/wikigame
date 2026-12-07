@@ -1,0 +1,4 @@
+.env*
+.lolipop/
+node_modules/
+*.log
