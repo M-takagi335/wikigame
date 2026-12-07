@@ -1,41 +1,46 @@
 import { characters, normalize } from "./game.js";
-import { articleLink, extracts, lookup, prepare } from "./wikipedia.js";
-import { clearHistory, history, save, statistics } from "./storage.js";
+import { fakeFeedback, fakeReview, prompt } from "./fake-view.js";
+import { prepareFakeBatch, prepareFill } from "./questions.js";
+import { stores } from "./storage.js";
+import { actions, button, element, external, heading, license, overview, paragraph, statusLabel } from "./view.js";
+import { articleLink, extracts, lookup } from "./wikipedia.js";
 
 const main = document.querySelector("main");
-const names = { free: "自由入力", choice: "4択" };
-const license = "https://creativecommons.org/licenses/by-sa/4.0/deed.ja";
+const nav = document.querySelector(".site-header nav");
+const games = {
+  fill: {
+    title: "一文字穴埋め",
+    description: "Wikipediaの記事タイトルに隠された一文字を当てます。",
+    modes: {
+      free: ["自由入力", "空欄に入る一文字を入力。Wikipediaにある別の記事も正解になります。"],
+      choice: ["4択", "同じ文字種の4つの候補から、空欄に入る一文字を選びます。"]
+    }
+  },
+  fake: {
+    title: "本物と偽物",
+    description: "Wikipediaの記事名と、一文字を書き換えた偽のタイトルを見分けます。",
+    modes: {
+      real: ["本物を探せ", "4つのタイトルから、Wikipediaにある本物の記事名を1つ選びます。"],
+      fake: ["偽物を探せ", "4つのタイトルから、一文字を書き換えた偽物の記事名を1つ選びます。"]
+    }
+  }
+};
 const dateFormat = new Intl.DateTimeFormat("ja", { dateStyle: "medium", timeStyle: "short" });
-const labels = { top: "一文字穴埋め", history: "プレイ履歴", help: "遊び方", play: "プレイ中", result: "結果" };
+const labels = { history: "プレイ履歴", help: "遊び方", play: "プレイ中", result: "結果" };
 let screen;
 let round;
-
-function element(tag, attributes = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
-  node.append(...children);
-  return node;
-}
-
-function button(text, action, primary = false) {
-  const node = element("button", { type: "button", class: primary ? "primary" : "" }, text);
-  node.addEventListener("click", action);
-  return node;
-}
+let game = "fill";
 
 const section = (...children) => element("section", { class: "content" }, ...children);
-const actions = (...children) => element("div", { class: "actions" }, ...children);
-const heading = (text) => element("h1", { tabindex: "-1" }, text);
-const paragraph = (text, className = "") => element("p", { class: className }, text);
-const link = (text, href) => element("a", { href }, text);
-const external = (text, href) => element("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
 const score = (current = round) => current.entries.filter(entry => entry.correct).length;
-const topButton = () => button("トップへ戻る", () => setRoute("top"));
+const routeFor = (name, selected = game) => selected === "fill" ? name : name === "top" ? "fake" : `fake-${name}`;
+const topButton = () => button(game === "fill" ? "トップへ戻る" : "本物と偽物のトップへ戻る",
+  () => setRoute(routeFor("top")));
+const seriesLink = () => element("a", { href: "#series" }, "シリーズトップへ戻る");
+const modeName = mode => games[game].modes[mode][0];
 const masked = question => question.before + "□" + question.after;
-const statusLabel = entry => entry.skipped ? "不正解（スキップ）" :
-  entry.correct ? entry.alternate ? "正解（別解）" : "正解" : "不正解";
 
-function record(mode, stats = statistics(mode)) {
+function record(mode, stats = stores[game].statistics(mode)) {
   const { best, count } = stats;
   return element("dl", { class: "record" },
     element("div", {}, element("dt", {}, "最高記録"), element("dd", {}, count ? `${best} / 10` : "—")),
@@ -45,28 +50,47 @@ function record(mode, stats = statistics(mode)) {
 
 function render(name, content) {
   screen = name;
-  document.title = `知偶録 — ${labels[name]}`;
+  document.title = name === "series" ? "知偶録" :
+    `知偶録 — ${games[game].title}${labels[name] ? `｜${labels[name]}` : ""}`;
+  nav.hidden = name === "series";
+  nav.children[0].href = `#${routeFor("history")}`;
+  nav.children[1].href = `#${routeFor("help")}`;
+  document.querySelector("#credits").href = `#${name === "series" ? "help" : routeFor("help")}`;
   main.replaceChildren(content);
   document.querySelectorAll(".site-header a").forEach(anchor => {
-    if (anchor.hash === `#${name}`) anchor.setAttribute("aria-current", "page");
+    if (anchor.hash === location.hash) anchor.setAttribute("aria-current", "page");
     else anchor.removeAttribute("aria-current");
   });
   main.querySelector("h1")?.focus({ preventScroll: true });
   window.scrollTo(0, 0);
 }
 
+function renderSeries() {
+  const cards = Object.entries(games).map(([id, { title, description }], index) =>
+    element("section", { class: "panel mode" },
+      paragraph(`GAME 0${index + 1}`, "game-number"), element("h2", {}, title), paragraph(description),
+      element("a", { class: "game-link", href: `#${routeFor("top", id)}` }, title + "を遊ぶ")
+    ));
+  cards.push(element("section", { class: "panel mode" },
+    paragraph("GAME 03", "game-number"), element("h2", {}, "早押しクイズ"),
+    paragraph("Wikipediaの記事概要から記事タイトルを当てるクイズ。"), paragraph("準備中", "muted")
+  ));
+  render("series", element("div", {},
+    element("section", { class: "hero" }, heading("知偶録"), paragraph("遊ぶたび、知らない知識に出会う。")),
+    element("div", { class: "mode-grid series-grid" }, ...cards)
+  ));
+}
+
 function renderTop() {
-  const descriptions = {
-    free: "空欄に入る一文字を入力。Wikipediaにある別の記事も正解になります。",
-    choice: "同じ文字種の4つの候補から、空欄に入る一文字を選びます。"
-  };
-  const cards = Object.keys(names).map(mode => element("section", { class: "panel mode" },
-    element("h2", {}, names[mode] + "モード"), paragraph(descriptions[mode]),
-    record(mode), button(names[mode] + "で始める", () => start(mode), mode === "free")
+  const { title, description, modes } = games[game];
+  const cards = Object.entries(modes).map(([mode, [name, instructions]], index) => element("section", { class: "panel mode" },
+    element("h2", {}, name + "モード"), paragraph(instructions),
+    record(mode), button(name + "で始める", () => start(mode), index === 0)
   ));
   render("top", element("div", {},
-    element("section", { class: "hero" }, heading("一文字穴埋め"), paragraph("遊ぶたび、知らない知識に出会う。")),
-    element("div", { class: "mode-grid" }, ...cards)
+    element("section", { class: "hero" }, heading(title),
+      paragraph(game === "fill" ? "遊ぶたび、知らない知識に出会う。" : description)),
+    element("div", { class: "mode-grid" }, ...cards), actions(seriesLink())
   ));
 }
 
@@ -80,19 +104,24 @@ function setRoute(name) {
 }
 
 function navigate() {
-  const name = location.hash.slice(1);
-  if (name === "play" && round && screen === "play") return;
-  if (name === "result" && round?.finished && screen === "result") return;
+  const path = location.hash.slice(1);
+  if (round && path === routeFor(screen, round.game) && (screen === "play" || screen === "result")) return;
   if (round && !round.finished && !window.confirm("プレイを終了して移動しますか？")) {
-    replaceRoute("play");
+    replaceRoute(routeFor("play"));
     return;
   }
   round?.controller.abort();
   round = null;
+  if (!path || path === "series") {
+    renderSeries();
+    return;
+  }
+  game = path === "fake" || path.startsWith("fake-") ? "fake" : "fill";
+  const name = path === "fake" ? "top" : game === "fake" ? path.slice(5) : path;
   if (name === "history") renderHistory();
   else if (name === "help") renderHelp();
   else {
-    if (name !== "top") replaceRoute("top");
+    if (name !== "top") replaceRoute(routeFor("top"));
     renderTop();
   }
 }
@@ -112,19 +141,23 @@ window.addEventListener("beforeunload", event => {
 function start(mode) {
   round?.controller.abort();
   round = {
-    mode, questions: [], entries: [], controller: new AbortController(),
-    pending: false, finished: false
+    game, mode, questions: [], entries: [], controller: new AbortController(),
+    pending: false, finished: false, pool: new Map(), sources: new Set()
   };
-  replaceRoute("play");
-  void prepareRound(round);
+  replaceRoute(routeFor("play"));
+  if (game === "fake") {
+    round.buffer = [];
+    round.previews = new WeakMap();
+    showFakeNext(round);
+  } else void prepareRound(round);
 }
 
 async function prepareRound(current) {
   const progress = paragraph(`問題を取得中… ${current.questions.length} / 10`);
   progress.setAttribute("role", "status");
-  render("play", section(heading(names[current.mode] + "モード"), progress, topButton()));
+  render("play", section(heading(modeName(current.mode) + "モード"), progress, topButton()));
   try {
-    await prepare(current, count => { progress.textContent = `問題を取得中… ${count} / 10`; });
+    await prepareFill(current, count => { progress.textContent = `問題を取得中… ${count} / 10`; });
     if (round === current) {
       current.summaries = extracts(current.questions.map(question => question.article),
         current.controller.signal).catch(() => null);
@@ -215,7 +248,7 @@ function renderQuestion() {
   }
   form.addEventListener("submit", event => event.preventDefault());
   render("play", element("section", { class: "game" },
-    element("div", { class: "game-head" }, heading(names[current.mode] + "モード"), topButton()),
+    element("div", { class: "game-head" }, heading(modeName(current.mode) + "モード"), topButton()),
     counter, progress, element("div", { class: "panel" }, display, form, notice, response)
   ));
 }
@@ -223,19 +256,14 @@ function renderQuestion() {
 function reveal(current, entry, response) {
   const article = entry.alternate ?? entry.question.article;
   const outcome = element("h3", { class: entry.correct ? "good" : "bad", tabindex: "-1" }, statusLabel(entry));
-  const summary = paragraph("記事概要を取得中…", "article-copy");
-  summary.setAttribute("role", "status");
-  const attribution = paragraph("", "muted");
-  attribution.hidden = true;
-  attribution.append("出典：日本語版Wikipediaの執筆者（", external("記事と編集履歴", articleLink(article)),
-    "）。冒頭部分をプレーンテキストで抜粋。", external("CC BY-SA 4.0", license), "。");
+  const summaries = entry.alternate ? extracts([article], current.controller.signal) : current.summaries;
   response.append(outcome,
     element("p", {}, "自分の回答：",
       element("strong", { class: entry.correct ? "good" : "bad" }, entry.typed ?? "スキップ"),
       "　元の正解：", element("strong", { class: "good" }, entry.question.answer)),
     element("h3", {}, article.title),
     entry.alternate ? paragraph(`完成したタイトル：${entry.question.before}${entry.typed}${entry.question.after}`) : "",
-    summary, attribution, paragraphLink(article),
+    ...overview(article, summaries),
     entry.alternate ? external(`元の出題記事「${entry.question.article.title}」`, articleLink(entry.question.article)) : "",
     actions(button(current.entries.length === 10 ? "結果を見る" : "次の問題へ", () => {
       if (round !== current) return;
@@ -244,16 +272,81 @@ function reveal(current, entry, response) {
     }, true))
   );
   outcome.focus();
-  const summaries = entry.alternate ? extracts([article], current.controller.signal) : current.summaries;
-  void summaries.then(result => {
-    if (!result) throw new Error("Article summaries unavailable");
-    const text = result.get(article.id);
-    summary.textContent = text || "記事概要がありません。リンクから記事を確認できます。";
-    attribution.hidden = !text;
-  }).catch(() => { summary.textContent = "記事概要を取得できませんでした。リンクから記事を確認できます。"; });
 }
 
-const paragraphLink = article => element("p", {}, external("Wikipediaで記事を読む ↗", articleLink(article)));
+async function prefetchFake(current) {
+  if (current.preparing || current.questions.length === 10) return;
+  current.preparing = true;
+  try {
+    const size = current.questions.length ? 4 : 2;
+    const batch = await prepareFakeBatch(current, Math.min(size, 10 - current.questions.length));
+    if (round !== current) return;
+    const articles = batch.flatMap(question => question.options.map(option => option.article));
+    const summaries = extracts(articles, current.controller.signal).catch(() => null);
+    for (const question of batch) current.previews.set(question, summaries);
+    current.questions.push(...batch);
+  } catch {
+    current.loadFailed = true;
+  } finally {
+    current.preparing = false;
+    if (round === current && current.waiting) showFakeNext(current);
+  }
+}
+
+function showFakeNext(current) {
+  const index = current.entries.length;
+  const question = current.questions[index];
+  if (question) {
+    current.waiting = false;
+    renderFakeQuestion(current, question, index);
+    if (!current.loadFailed && current.questions.length - index <= 1) void prefetchFake(current);
+    return;
+  }
+  current.waiting = true;
+  const message = current.loadFailed ? "問題を用意できませんでした。通信状況を確認して再試行してください。" :
+    `第${index + 1}問の準備中…`;
+  const progress = paragraph(message, current.loadFailed ? "error" : "");
+  progress.setAttribute("role", "status");
+  render("play", section(heading(modeName(current.mode) + "モード"), progress,
+    actions(current.loadFailed ? button("再試行", () => {
+      current.loadFailed = false;
+      showFakeNext(current);
+    }, true) : "", topButton())
+  ));
+  if (!current.loadFailed) void prefetchFake(current);
+}
+
+function renderFakeQuestion(current, question, index) {
+  const counter = paragraph(`第${index + 1}問 / 10　正解 ${score()}問`);
+  const progress = element("progress", { value: index, max: 10, "aria-label": "回答済みの問題数" });
+  const response = element("div", { class: "feedback" });
+  const options = element("div", { class: "options title-options" },
+    ...question.options.map((option, selected) => button(option.title, () => answer(selected))));
+  const controls = element("div", {}, options, actions(button("スキップ", () => answer(null))));
+
+  function answer(selected) {
+    if (round !== current || current.entries.length !== index) return;
+    const entry = { question, selected, skipped: selected === null, correct: question.answer === selected };
+    current.entries.push(entry);
+    controls.hidden = true;
+    progress.value = current.entries.length;
+    counter.textContent = `第${index + 1}問 / 10　正解 ${score()}問`;
+    const outcome = element("h3", { class: entry.correct ? "good" : "bad", tabindex: "-1" }, statusLabel(entry));
+    response.append(outcome, ...fakeFeedback(entry, current.previews.get(question)),
+      actions(button(index === 9 ? "結果を見る" : "次の問題へ", () => {
+        if (round !== current || !response.isConnected) return;
+        if (index === 9) finish(current);
+        else showFakeNext(current);
+      }, true)));
+    outcome.focus();
+  }
+
+  render("play", element("section", { class: "game" },
+    element("div", { class: "game-head" }, heading(modeName(current.mode) + "モード"), topButton()),
+    counter, progress, element("div", { class: "panel" },
+      element("h2", { class: "question fake-prompt" }, prompt(current.mode)), controls, response)
+  ));
+}
 
 function review(entries) {
   return entries.map((entry, index) => {
@@ -272,65 +365,80 @@ function finish(current) {
   if (current.finished) return;
   current.finished = true;
   const total = score(current);
-  const stats = statistics(current.mode);
-  const entries = current.entries.map(({ question, alternate, ...entry }) => ({
+  const store = stores[current.game];
+  const stats = store.statistics(current.mode);
+  const entries = current.game === "fake" ? current.entries.map(({ question, ...entry }) => ({
+    ...entry, question: { ...question, options: question.options.map(option => ({
+      ...option, article: { ...option.article, url: articleLink(option.article) }
+    })) }
+  })) : current.entries.map(({ question, alternate, ...entry }) => ({
     ...entry,
     question: { ...question, article: { ...question.article, url: articleLink(question.article) } },
     alternate: alternate && { ...alternate, url: articleLink(alternate) }
   }));
   const play = {
-    id: crypto.randomUUID(), date: new Date().toISOString(), mode: current.mode,
+    id: crypto.randomUUID(), date: new Date().toISOString(), game: current.game, mode: current.mode,
     score: total, rate: total * 10, best: Math.max(stats.best, total), count: stats.count + 1, entries
   };
-  const stored = save(play);
-  replaceRoute("result");
+  const stored = store.save(play);
+  replaceRoute(routeFor("result"));
   render("result", section(heading("プレイ結果"), element("div", { class: "panel" },
-    paragraph(names[current.mode] + "モード", "muted"),
+    paragraph(modeName(current.mode) + "モード", "muted"),
     paragraph(`${play.score} / 10`, "score"), paragraph(`正答率 ${play.rate}%`),
     record(current.mode, play),
     stored ? "" : paragraph("ブラウザに履歴を保存できませんでした。このページを閉じると今回の記録は消えます。", "error"),
     element("ol", { class: "score-list", "aria-label": "全10問の正誤" }, ...entries.map((entry, index) =>
       element("li", { class: entry.correct ? "good" : "bad", "aria-label": `第${index + 1}問 ${statusLabel(entry)}` },
         `${index + 1} ${entry.correct ? "○" : "×"}`))),
-    actions(button("もう一度プレイする", () => start(current.mode), true), topButton())
-  ), element("section", { class: "help-section" }, element("h2", {}, "10問の振り返り"), ...review(entries))));
+    actions(button("もう一度プレイする", () => start(current.mode), true), topButton(), seriesLink())
+  ), element("section", { class: "help-section" }, element("h2", {}, "10問の振り返り"),
+    ...(game === "fake" ? fakeReview(entries) : review(entries)))));
 }
 
 function renderHistory() {
-  const plays = history();
+  const store = stores[game];
+  const plays = store.history();
   const notice = paragraph("", "error");
   notice.setAttribute("role", "status");
-  const groups = Object.keys(names).map(mode => {
+  const groups = Object.keys(games[game].modes).map(mode => {
     const rows = plays.filter(play => play.mode === mode).map(play => element("details", {},
       element("summary", {}, `${dateFormat.format(new Date(play.date))}　${play.score} / 10（${play.score * 10}%）`),
-      ...review(play.entries)
+      ...(game === "fake" ? fakeReview(play.entries) : review(play.entries))
     ));
-    return element("section", { class: "panel help-section" }, element("h2", {}, names[mode] + "モード"),
-      record(mode, statistics(mode, plays)), ...(rows.length ? rows : [paragraph("プレイ履歴はありません。", "muted")]));
+    return element("section", { class: "panel help-section" }, element("h2", {}, modeName(mode) + "モード"),
+      record(mode, store.statistics(mode, plays)), ...(rows.length ? rows : [paragraph("プレイ履歴はありません。", "muted")]));
   });
   const remove = button("履歴と記録を削除", () => {
-    if (!window.confirm("両モードのプレイ履歴と記録をすべて削除しますか？")) return;
-    if (clearHistory()) renderHistory();
+    if (!window.confirm(`「${games[game].title}」の両モードのプレイ履歴と記録を削除しますか？`)) return;
+    if (store.clearHistory()) renderHistory();
     else notice.textContent = "履歴を削除できませんでした。";
   });
   render("history", section(heading("プレイ履歴"), ...groups,
-    actions(topButton(), plays.length ? remove : ""), notice));
+    actions(topButton(), plays.length ? remove : "", seriesLink()), notice));
 }
 
 function renderHelp() {
   const topic = (title, ...body) => element("section", { class: "help-section" }, element("h2", {}, title), ...body);
-  render("help", section(heading("遊び方"),
+  const rules = game === "fake" ? [
+    topic("1プレイ10問", paragraph("4つの記事タイトルから指定された方を選びます。制限時間はありません。各問の回答は1回で、スキップは不正解になります。回答後に4記事の解説を読めます。")),
+    topic("本物を探せ・偽物を探せ",
+      paragraph("本物を探せでは、本物1つと偽物3つから本物を選びます。偽物を探せでは、本物3つと偽物1つから偽物を選びます。")),
+    topic("本物と偽物の判定",
+      paragraph("本物は日本語版Wikipediaの記事の正式タイトルです。偽物は記事名の一文字を、別のランダム記事などから集めた同じ文字種の文字に置き換えた、ゲーム用の改変タイトルです。記事名にもリダイレクト名にも存在しないことを確かめてから出題します。Wikipediaに記事がないことは、現実世界に存在しないことを意味しません。"))
+  ] : [
     topic("1プレイ10問", paragraph("日本語版Wikipediaからランダムに選ばれた記事のタイトルを見て、空欄の一文字を当ててください。制限時間はありません。各問の回答は1回で、スキップは不正解になります。回答後は記事の冒頭を読んでから次へ進めます。")),
     topic("自由入力と4択",
       paragraph("自由入力では一文字を入力し、「回答する」を押します。英字の大文字・小文字、全角・半角の違いは区別しません。別の文字でも、完成したタイトルが日本語版Wikipediaの記事に一致すれば正解です。通常の記事へのリダイレクトも含みます。"),
-      paragraph("4択では同じ文字種の候補から一つを選びます。別の記事が存在する候補は出題前に除きます。")),
-    topic("プレイ記録", paragraph("最高記録、累計プレイ数、回答の振り返りはモード別にこのブラウザに保存されます。プレイ履歴画面から削除できます。")),
+      paragraph("4択では同じ文字種の候補から一つを選びます。候補はランダムに取得した記事のタイトルから集め、別の記事が存在する候補は出題前に除きます。"))
+  ];
+  render("help", section(heading("遊び方"), ...rules,
+    topic("プレイ記録", paragraph("最高記録、累計プレイ数、回答の振り返りはゲームとモードごとにこのブラウザに保存されます。プレイ履歴画面から削除できます。")),
     topic("Wikipediaとライセンス",
       paragraph("問題作成、別解の確認、記事概要の表示のために日本語版Wikipedia（ja.wikipedia.org）に通信します。記事概要は日本語版Wikipediaの執筆者による記事の冒頭をプレーンテキストで抜粋したもので、各記事のリンクから出典と編集履歴を確認できます。"),
       element("p", {}, "記事テキストのライセンス：", external("CC BY-SA 4.0", license), "。 ",
         external("Wikimedia利用規約", "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use/ja"), "。"),
       paragraph("知偶録はWikipediaおよびWikimedia Foundationの公式サービスではありません。")),
-    topButton()
+    actions(topButton(), seriesLink())
   ));
 }
 

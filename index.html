@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="日本語版Wikipediaの記事タイトルから、隠された一文字を当てる10問のゲーム。">
-  <title>知偶録 — 一文字穴埋め</title>
+  <meta name="description" content="日本語版Wikipediaの記事で遊ぶクイズシリーズ。遊ぶたび、知らない知識に出会う。">
+  <title>知偶録</title>
   <link rel="stylesheet" href="./css/style.css">
   <script type="module" src="./js/app.js"></script>
 </head>
 <body>
   <a class="jump" href="#main">本文へ移動</a>
   <header class="site-header shell">
-    <a class="brand" href="#top"><span class="mark" aria-hidden="true"></span>知偶録</a>
-    <nav aria-label="メニュー"><a href="#history">プレイ履歴</a><a href="#help">遊び方</a></nav>
+    <a class="brand" href="#series"><span class="mark" aria-hidden="true"></span>知偶録</a>
+    <nav aria-label="ゲームのメニュー" hidden><a href="#history">プレイ履歴</a><a href="#help">遊び方</a></nav>
   </header>
   <main class="shell" id="main" tabindex="-1"></main>
   <footer class="shell site-footer">
     <span>日本語版Wikipediaの記事を利用しています。Wikimedia Foundationの公式サービスではありません。</span>
-    <a href="#help">出典とライセンス</a>
+    <a href="#help" id="credits">出典とライセンス</a>
   </footer>
   <noscript>このゲームを遊ぶにはJavaScriptを有効にしてください。</noscript>
 </body>

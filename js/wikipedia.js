@@ -1,5 +1,3 @@
-import { distractors, mask, shuffle } from "./game.js";
-
 const endpoint = "https://ja.wikipedia.org/w/api.php";
 export const articleLink = (article) => `https://ja.wikipedia.org/wiki/?curid=${article.id}`;
 let nextRequest = Promise.resolve();
@@ -39,8 +37,8 @@ function query(parameters, signal) {
   return response;
 }
 
-export async function lookup(titles, signal) {
-  const validTitles = [...new Set(titles.filter(title => !/[|\u0000-\u001f\u007f]/u.test(title)))];
+async function inspect(titles, signal, resolveRedirects) {
+  const validTitles = [...new Set(titles.filter(title => !/[#|\u0000-\u001f\u007f]/u.test(title)))];
   const found = new Map();
   // Keep GET URLs within practical limits even for relatively long article titles.
   const batches = [];
@@ -59,7 +57,10 @@ export async function lookup(titles, signal) {
   if (batch.length) batches.push(batch);
 
   for (const group of batches) {
-    const result = await query({ titles: group.join("|"), redirects: "1" }, signal);
+    const parameters = { titles: group.join("|") };
+    if (resolveRedirects) parameters.redirects = "1";
+    const result = await query(parameters, signal);
+    if (!Array.isArray(result.pages)) throw new Error("Unexpected Wikipedia title response");
     const normalized = new Map(result.normalized?.map(({ from, to }) => [from, to]));
     const pages = new Map(result.pages?.map(page => [page.title, page]));
     const redirects = new Map(result.redirects?.map(({ from, to }) => [from, to]));
@@ -71,57 +72,38 @@ export async function lookup(titles, signal) {
         target = redirects.get(target);
       }
       const page = pages.get(target);
-      if (page?.ns === 0 && page.pageid > 0 && !page.missing && !page.invalid) {
-        found.set(title, { id: page.pageid, title: page.title });
-      }
+      if (page) found.set(title, page);
     }
   }
   return found;
 }
 
-async function addChoices(questions, signal) {
-  let remaining = questions.map(question => ({
-    question, pool: distractors(question.answer), available: []
-  }));
-  for (let i = 0; remaining.length && i < 32; i += 4) {
-    const checks = remaining.map(({ question, pool, available }) => ({
-      question, available, candidates: pool.slice(i, i + 4).map(char => ({
-        char, title: question.before + char + question.after
-      }))
-    }));
-    const titles = checks.flatMap(check => check.candidates.map(candidate => candidate.title));
-    if (!titles.length) break;
-    const found = await lookup(titles, signal);
-    for (const { question, candidates, available } of checks) {
-      available.push(...candidates.filter(({ title }) => !found.has(title)).map(({ char }) => char));
-      if (available.length >= 3) question.choices = shuffle([question.answer, ...available.slice(0, 3)]);
+export async function lookup(titles, signal) {
+  const found = new Map();
+  for (const [title, page] of await inspect(titles, signal, true)) {
+    if (page.ns === 0 && page.pageid > 0 && !page.missing && !page.invalid) {
+      found.set(title, { id: page.pageid, title: page.title });
     }
-    remaining = remaining.filter(({ question, pool }) => !question.choices && pool.length > i + 4);
   }
+  return found;
 }
 
-export async function prepare(round, progress) {
-  const { questions, mode, controller } = round;
-  const { signal } = controller;
-  const seen = new Set(questions.map(question => question.article.id));
-  for (let attempt = 0; attempt < 12 && questions.length < 10; attempt++) {
-    const result = await query({
-      list: "random", rnnamespace: "0", rnfilterredir: "nonredirects",
-      rnlimit: String(10 - questions.length)
-    }, signal);
-    const candidates = [];
-    for (const page of result.random) {
-      if (seen.has(page.id)) continue;
-      seen.add(page.id);
-      const question = mask({ id: page.id, title: page.title });
-      if (!question) continue;
-      candidates.push(question);
-    }
-    if (mode === "choice") await addChoices(candidates, signal);
-    questions.push(...candidates.filter(question => mode === "free" || question.choices));
-    progress(questions.length);
+export async function missingTitles(titles, signal) {
+  const missing = new Set();
+  // Do not resolve redirects: a redirect page exists even if its target is gone.
+  for (const [title, page] of await inspect(titles, signal, false)) {
+    if (page.ns === 0 && page.missing === true && !page.pageid && !page.invalid && !page.interwiki) missing.add(title);
   }
-  if (questions.length < 10) throw new Error("10問分の記事を用意できませんでした。");
+  return missing;
+}
+
+export async function randomArticles(count, signal) {
+  const result = await query({
+    list: "random", rnnamespace: "0", rnfilterredir: "nonredirects", rnlimit: String(count)
+  }, signal);
+  if (!Array.isArray(result.random)) throw new Error("Unexpected Wikipedia random response");
+  return result.random.filter(page => page.ns === 0 && Number.isSafeInteger(page.id) && page.id > 0 &&
+    typeof page.title === "string" && page.title).map(({ id, title }) => ({ id, title }));
 }
 
 export async function extracts(articles, signal) {

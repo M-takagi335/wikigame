@@ -1,25 +1,39 @@
-# 知偶録 — 一文字穴埋め
+# 知偶録
 
-遊ぶたび、知らない知識に出会う。日本語版Wikipediaからプレイごとにランダムに選んだ10記事のタイトルを使う一文字穴埋めゲームです。自由入力と4択から選べます。自由入力では実在する別の記事や通常の記事へのリダイレクトも正解になります。
+遊ぶたび、知らない知識に出会う。日本語版Wikipediaの記事を毎回ランダムに取得して遊ぶ、10問制のクイズシリーズです。
+
+## ゲーム
+
+| ゲーム | ルール |
+| --- | --- |
+| 一文字穴埋め | 記事タイトルに隠された一文字を入力するか、4択から選びます。自由入力では実在する別の記事や通常の記事に解決するリダイレクトも正解です。 |
+| 本物と偽物 | 4つのタイトルから指定された方を選びます。本物を探せは本物1つ・偽物3つ、偽物を探せは本物3つ・偽物1つです。偽物は元記事の一文字を置き換え、記事名にもリダイレクト名にも存在しないことを確認しています。 |
+| 早押しクイズ | 準備中。Wikipediaの記事概要から記事タイトルを当てるゲームを予定しています。 |
 
 ## ローカル起動
 
-リポジトリのルートで次を実行し、ブラウザで [localhost:8000](http://localhost:8000/) を開きます。
+リポジトリのルートで `python -m http.server 8000` を実行し、ブラウザで [localhost:8000](http://localhost:8000/) を開きます。インストールとビルドは不要です。日本語版Wikipediaへの接続と、書記素分割に対応した現行ブラウザが必要です。
 
-```sh
-python -m http.server 8000
-```
+- `index.html` はシリーズ共通トップの入口です。既存の `#top`、`#history`、`#help` は一文字穴埋めで引き続き利用できます。
+- `css/style.css` は共通デザイン、`js/app.js` は画面遷移とプレイ進行を管理します。
+- `js/game.js` と `js/questions.js` は書記素処理、候補プール、問題生成を、`js/wikipedia.js` はMediaWiki Action APIへの通信を担当します。
+- `js/view.js` と `js/fake-view.js` は共通表示と第2ゲームの解説を、`js/storage.js` はLocalStorageへの保存を担当します。
 
-HTML、CSS、JavaScript、MediaWiki Action API、LocalStorageで動作します。依存関係のインストールとビルドは不要です。Wiki APIへのネットワーク接続と、Unicodeの書記素分割をサポートする現行ブラウザが必要です。
+## 出題とWikipedia API
+
+毎プレイ、通常の記事名前空間からランダムに取得したタイトルをUnicodeの書記素に分けます。漢字、ひらがな、カタカナ、英字、数字ごとに正規化後の重複を除き、該当する文字種の候補からランダムに選びます。候補が不足したときは追加のランダム記事を取得します。候補プールはプレイ中のメモリに保持します。固定問題、固定文字リスト、AI API、外部データベースは使いません。
+
+第2ゲームの偽物と第1ゲームの4択候補は、リダイレクトを展開しない完全なタイトル照会で、通常名前空間での不存在を確認します。第1ゲームの自由入力ではリダイレクトを解決して記事を判定します。API通信を順次実行し、タイトル確認と記事概要取得はまとめて行います。第2ゲームは最初の問題セットを用意できた段階で開始し、続きの問題を先読みします。
 
 ## 公開と更新
 
-ロリポップ！デプロイナウでフレームワークに `static`、出力ディレクトリに `.` を選びます。`index.html` はルートに置き、インストール・ビルドコマンドは空にします。
+既存のロリポップ！デプロイナウの `wikigame` プロジェクトを使います。ルートの `index.html` を配信する静的サイトで、出力先は `.`、インストールとビルドのコマンドは空です。
 
-[公式CLIスキル](https://deploy.lolipop.jp/skills/lolipop-cli.md)に従い、認証後に対象を確認してデプロイします。初回は `lolipop deploy --name wikigame --framework static`、既存プロジェクトの更新では `lolipop deploy --project <ID>` を使います。
+- GitHub連携済みの場合は接続先ブランチへのpushで自動公開されます。
+- CLIで更新する場合は、リポジトリのルートで `lolipop deploy --project 01M98BTARCNPDGQ5KXD6MN3M1E` を実行します。[公式CLIスキル](https://deploy.lolipop.jp/skills/lolipop-cli.md)
 
-[GitHub連携](https://deploy.lolipop.jp/docs/integrations/github)を設定する場合は、管理画面でこのリポジトリの `main` を選びます。連携後は `main` へのpushで自動デプロイされます。
+## 記事テキストとプレイ履歴
 
-## 記事テキストと履歴
+記事概要は日本語版Wikipediaの記事冒頭のプレーンテキスト抜粋です。原典へのリンクと [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.ja) を画面に掲載しています。第2ゲームの偽のタイトルはゲーム用の改変です。知偶録はWikipediaおよびWikimedia Foundationの公式サービスではありません。
 
-記事概要は日本語版Wikipediaの記事冒頭の抜粋です。画面に原典へのリンクと [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.ja) を掲載します。履歴は利用ブラウザのLocalStorageに保存します。WikipediaおよびWikimedia Foundationの公式サービスではありません。
+履歴はブラウザ内にゲーム別に保存します。一文字穴埋めは公開済みの保存キー `chiguroku.fill-one.v1` を引き継ぎ、本物と偽物は `chiguroku.real-or-fake.v1` を使用します。

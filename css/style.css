@@ -34,6 +34,22 @@ p { margin: .4em 0 1em; }
 .panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: clamp(18px, 3.5vw, 32px); }
 .mode { display: flex; flex-direction: column; align-items: stretch; }
 .mode > p { flex: 1; }
+.series-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.game-number { color: var(--muted); font-size: .78rem; font-weight: 700; letter-spacing: .12em; }
+.mode > .game-number { flex: 0; }
+.game-link {
+  display: grid;
+  place-items: center;
+  min-height: 46px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  background: #20221f;
+  color: white;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+.game-link:hover { background: #42453e; }
 .record { display: flex; gap: 24px; flex-wrap: wrap; margin: 10px 0 20px; }
 .record dt, .muted { color: var(--muted); }
 .record dt { font-size: .78rem; }
@@ -54,6 +70,12 @@ label { display: block; font-weight: 700; }
 input { width: min(100%, 12rem); min-height: 46px; padding: 7px 12px; border: 1px solid #9d9f96; border-radius: 7px; background: white; }
 .options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .options button { font-size: 1.4rem; min-height: 56px; }
+.fake-prompt { padding-block: 16px 28px; }
+.title-options button { font-size: clamp(1.02rem, 2.7vw, 1.35rem); overflow-wrap: anywhere; }
+.explanations { padding: 0; list-style: none; }
+.option-explanation { padding-block: 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.option-explanation h4 { margin: 0 0 .4em; font-size: 1.1rem; }
+.change { background: #eceee7; border-radius: 4px; padding: 0 .3em; }
 .good { color: var(--green); }
 .bad, .error { color: var(--red); }
 .feedback { margin-top: 20px; }
@@ -69,4 +91,5 @@ summary { cursor: pointer; font-weight: 700; overflow-wrap: anywhere; }
   .shell { width: calc(100% - 32px); }
   .site-header { min-height: 60px; }
   .mode-grid { grid-template-columns: 1fr; }
+  .title-options { grid-template-columns: 1fr; }
 }
