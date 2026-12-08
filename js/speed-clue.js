@@ -1,8 +1,12 @@
 import { characters } from "./game.js";
 
 const marker = "○○";
-const fold = (text) => text.normalize("NFKC").toLowerCase().replace(/[\s_]+/gu, " ");
-const key = text => characters(text).map(fold).join("").replace(/ +/g, " ").trim();
+const kanjiVariants = { "髙": "高", "﨑": "崎", "邊": "辺", "邉": "辺", "齋": "斎", "澤": "沢", "濱": "浜", "廣": "広" };
+const fold = text => text.normalize("NFKC").toLowerCase()
+  .replace(/\p{Variation_Selector}|[\u200b\u2060]/gu, "")
+  .replace(/[髙﨑邊邉齋澤濱廣]/gu, char => kanjiVariants[char])
+  .replace(/[\s_]+/gu, " ");
+const key = text => indexedText(text).folded.trim();
 const base = title => title.replace(/\s*[(（][^()（）]+[)）]\s*$/u, "").trim();
 const word = /[a-z0-9]/iu;
 
@@ -31,7 +35,21 @@ function indexedText(text) {
     }
     offset = end;
   }
-  return { folded, offsets };
+  // Japanese names can have a space or middle dot between their family and given names.
+  // Preserve the original offsets so replacing the whole name also removes the separator.
+  const compact = [];
+  const mapped = [];
+  let start = 0;
+  for (const gap of folded.matchAll(/(?<=\p{Script=Han})[ ・·]+(?=\p{Script=Han})/gu)) {
+    const end = gap.index + gap[0].length;
+    if (/[\r\n]/u.test(text.slice(offsets[gap.index].start, offsets[end - 1].end))) continue;
+    compact.push(folded.slice(start, gap.index));
+    mapped.push(...offsets.slice(start, gap.index));
+    start = end;
+  }
+  compact.push(folded.slice(start));
+  mapped.push(...offsets.slice(start));
+  return { folded: compact.join(""), offsets: mapped };
 }
 
 function matches({ folded, offsets }, name) {
@@ -106,6 +124,10 @@ export function prepareClue(title, aliases, extract) {
     .sort((a,b) => a.start - b.start || b.end - a.end)[0];
   let omit = null;
   if (firstHeading) {
+    const fullName = original.slice(firstHeading.start, firstHeading.end).normalize("NFKC")
+      .replace(/\p{Variation_Selector}/gu, "");
+    const nameParts = fullName.match(/^(\p{Script=Han}{2,})[ ・·]+(\p{Script=Han}{2,})$/u);
+    if (nameParts) nameParts.slice(1).forEach(add);
     const bracket = leadingBracket(original, firstHeading.end);
     if (bracket) {
       const candidates = parentheticalNames(bracket.inside);
@@ -115,7 +137,10 @@ export function prepareClue(title, aliases, extract) {
       };
     }
   }
-  for (const match of original.matchAll(/(?:別名|通称|略称|旧称)(?:は|の)?\s*[「『]([^」』]+)[」』]/gu)) {
+  for (const match of original.matchAll(/(?:本名|旧名|芸名|別名|通称|略称|旧称)(?:は|の|[:：])?\s*[「『]([^」』]+)[」』]/gu)) {
+    add(match[1]);
+  }
+  for (const match of original.matchAll(/(?:本名|旧名|芸名|別名|通称)(?:は|[:：])\s*((?:\p{Script=Han}\p{Variation_Selector}?){2,8}(?:[ ・　]+(?:\p{Script=Han}\p{Variation_Selector}?){1,8})?)(?=\s*(?:[。、,（(]|である|だった|という|$))/gu)) {
     add(match[1]);
   }
 
